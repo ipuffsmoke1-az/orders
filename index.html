@@ -18,9 +18,9 @@
 <div class="formgroup"><label class="label" for="notes">Additional notes <span class="optional">(optional)</span></label><textarea id="notes" maxlength="250" placeholder="Any details that will help identify the item"></textarea><p class="hint" id="noteHint">Do not include customer contact information.</p></div>
 <div class="submitrow"><button type="button" id="cancelEdit" class="hidden">Cancel edit</button><button type="submit" class="primary" id="addButton">Add to request list</button></div>
 </form></section>
-<aside class="aside"><section class="card"><div class="queuehead"><h2>Request list</h2><span class="pill" id="count">0 items</span></div><div class="list" id="queue"></div><div class="summary"><span>Total requested quantity</span><b id="total">0</b></div><button class="block primary review" id="review" disabled>Review and email request</button><p class="destination">Requests are addressed to management.</p></section></aside>
+<aside class="aside"><section class="card"><div class="queuehead"><h2>Request list</h2><span class="pill" id="count">0 items</span></div><div class="list" id="queue"></div><div class="summary"><span>Total requested quantity</span><b id="total">0</b></div><button class="block primary review" id="review" disabled>Review and send request</button><p class="destination">Requests are addressed to management.</p></section></aside>
 </div></main><footer class="footer">I PUFF • Employee use only</footer>
-<dialog id="reviewDialog"><div class="dialoghead"><h2>Review your email</h2><button id="closeReview" aria-label="Close preview">✕</button></div><p class="notice">Your email app will open with the request addressed to management. Tap Send in the email app to deliver it.</p><p class="small"><strong>To: </strong><span id="recipientText"></span></p><label class="label" for="emailBody" style="margin-top:12px">Request message</label><textarea id="emailBody" readonly></textarea><div class="actions"><button id="copy">Copy request</button><button class="primary" id="email">Open email app</button></div><p class="hint">The list is not automatically cleared. After sending your email, return here and clear the list.</p><div class="actions"><button id="clearList">Clear request list</button></div></dialog>
+<dialog id="reviewDialog"><div class="dialoghead"><h2>Review your request</h2><button id="closeReview" aria-label="Close preview">✕</button></div><p class="notice">Tap Send request to submit directly to management. No email app is required.</p><p class="small"><strong>To: </strong><span id="recipientText"></span></p><label class="label" for="emailBody" style="margin-top:12px">Request message</label><textarea id="emailBody" readonly></textarea><div class="actions"><button id="copy">Copy request</button><button class="primary" id="email">Send request</button></div><p id="sendStatus" class="hint" role="status" aria-live="polite">Your request list will clear after the delivery service accepts the submission.</p><p class="hint">Request details are processed by FormSubmit for email delivery. Do not include customer contact information.</p><div class="actions"><button id="clearList">Clear request list</button></div></dialog>
 <div class="toast hidden" id="toast" role="status"></div>
 <script>
 const RECIPIENT='Mah_saleem99@hotmail.com';
@@ -46,10 +46,32 @@ function editEntry(r){edit=r.id;choose(r.type);['product','variant','sku','remai
 $('cancelEdit').onclick=reset;
 $('requestForm').onsubmit=e=>{e.preventDefault();let product=$('product').value.trim(),employee=$('employee').value.trim();if(!employee||!product){showToast('Enter your name and the product name.');return}if(!edit&&requests.length>=20){showToast('Send this list before adding more than 20 items.');return}let r={id:edit||crypto.randomUUID(),type,product,variant:$('variant').value.trim(),sku:$('sku').value.trim(),remaining:type==='stock'?$('remaining').value:'',quantity:Number($('quantity').value),urgency:$('urgency').value,notes:$('notes').value.trim()};if(!Number.isInteger(r.quantity)||r.quantity<1)return;const wasEdit=!!edit;requests=edit?requests.map(x=>x.id===edit?r:x):[...requests,r];save();reset();render();showToast(wasEdit?'Request updated.':'Item added to request list.')};
 function makeEmail(){let employee=$('employee').value.trim();let date=new Intl.DateTimeFormat('en-US',{timeZone:'America/Phoenix',dateStyle:'medium',timeStyle:'short'}).format(new Date());return 'I PUFF – Employee Product Request\nEmployee: '+employee+'\nStore: Casa Grande, AZ\nDate: '+date+' (Arizona)\n\n'+requests.map((r,i)=>{let l=[(i+1)+'. '+r.product+(r.variant?' — '+r.variant:''),'Request type: '+status(r),'Requested quantity: '+r.quantity,'Priority: '+r.urgency];if(r.type==='stock')l.push('Stock remaining: '+(r.remaining===''?'Unknown':r.remaining));if(r.sku)l.push('Barcode / SKU: '+r.sku);if(r.notes)l.push('Notes: '+r.notes);return l.join('\n')}).join('\n\n')+'\n\nTotal items: '+requests.length+'\nTotal quantity: '+requests.reduce((s,r)=>s+r.quantity,0)}
-$('review').onclick=()=>{if(!$('employee').value.trim()){$('employee').focus();showToast('Enter your employee name first.');return}if($('product').value.trim()){showToast('Add or clear the item in the form before reviewing.');$('product').focus();return}$('emailBody').value=makeEmail();$('reviewDialog').showModal()};
+$('review').onclick=()=>{if(!$('employee').value.trim()){$('employee').focus();showToast('Enter your employee name first.');return}if($('product').value.trim()){showToast('Add or clear the item in the form before reviewing.');$('product').focus();return}$('emailBody').value=makeEmail();$('sendStatus').textContent='Your request list will clear after the delivery service accepts the submission.';$('reviewDialog').showModal()};
 $('closeReview').onclick=()=>$('reviewDialog').close();
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('emailBody').value);showToast('Request copied.')}catch{$('emailBody').select();showToast('Select and copy the request text.')}};
-$('email').onclick=()=>{const subject='I PUFF – Product request from '+$('employee').value.trim();const href='mailto:'+RECIPIENT+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent($('emailBody').value);if(href.length>7200){showToast('This request is long. Copy it and paste it into your email app.');return}window.location.href=href};
-$('clearList').onclick=()=>{if(confirm('Clear the list? Only do this after you have sent the email.')){requests=[];reset();save();render();$('reviewDialog').close();showToast('Request list cleared.')}};
+let sending=false;
+$('reviewDialog').addEventListener('cancel',e=>{if(sending)e.preventDefault()});
+$('email').onclick=async()=>{
+ if(sending||!requests.length)return; sending=true;
+ const send=$('email'),statusLine=$('sendStatus');
+ send.disabled=true;send.textContent='Sending…';$('closeReview').disabled=true;$('clearList').disabled=true;statusLine.textContent='Submitting your request…';
+ const employee=$('employee').value.trim();
+ const payload={_subject:'I PUFF – Product request from '+employee,_template:'table',_captcha:'false',_honey:'',_url:location.href,Employee:employee,Store:'Casa Grande, AZ',Request:$('emailBody').value};
+ const abort=new AbortController(), timeout=setTimeout(()=>abort.abort(),25000);
+ try {
+   const response=await fetch('https://formsubmit.co/ajax/'+encodeURIComponent(RECIPIENT),{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(payload),signal:abort.signal});
+   let data;try{data=await response.json()}catch{throw Error('The delivery service did not return a confirmation.')}
+   const message=String(data.message??'');
+   if(/activat|confirm your email|confirm your form/i.test(message)){
+      statusLine.textContent='Email activation is required. Management must activate the FormSubmit email first. Your request list has been kept.';
+      return;
+   }
+   if(!response.ok||!(data.success===true||data.success==='true'))throw Error('The delivery service did not accept the request.');
+   requests=[];reset();save();render();$('reviewDialog').close();showToast('Request submitted for email delivery. Thank you!');
+ } catch(err){
+    statusLine.textContent='Could not confirm delivery. Your request list is saved. Wait a moment or contact management before retrying to avoid duplicate emails.';
+ } finally{clearTimeout(timeout);sending=false;send.disabled=false;send.textContent='Send request';$('closeReview').disabled=false;$('clearList').disabled=false;}
+};
+$('clearList').onclick=()=>{if(confirm('Clear the request list? This removes any unsent items from this device.')){requests=[];reset();save();render();$('reviewDialog').close();showToast('Request list cleared.')}};
 render();
 </script></body></html>
